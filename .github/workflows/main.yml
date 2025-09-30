@@ -8,49 +8,61 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Generate Random Password
+      - name: Generate Random Password and show it
         id: passwd
         run: |
+          set -e
           PASS=$(openssl rand -base64 12)
+          # ضع كلمة السر للـ root (ستظهر في لوغ الـ Action)
           echo "root:$PASS" | sudo chpasswd
-          echo "PASSWORD=$PASS" >> $GITHUB_ENV
-          echo "🔑 Generated random root password"
+          echo "🔑 Generated root password: $PASS"
 
       - name: Install & Configure SSH
         run: |
+          set -e
           sudo apt update -y
           sudo apt install -y openssh-server ufw
           sudo systemctl enable ssh
           sudo systemctl start ssh
+          # السماح بتسجيل root (مفتوح كما طلبت)
           echo "PermitRootLogin yes" | sudo tee -a /etc/ssh/sshd_config
           sudo service ssh restart
-          # Firewall
+          # جدار ناري بسيط
           sudo ufw allow ssh
           sudo ufw --force enable
-          echo "✅ SSH configured & firewall enabled"
+          echo "✅ SSH configured & UFW enabled"
 
-      - name: Install Tailscale
+      - name: Install Tailscale and print IP
+        env:
+          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
+          set -e
           curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=vps-${{ github.run_id }}
-          tsIP=$(tailscale ip -4 | head -n 1)
-          echo "TAILSCALE_IP=$tsIP" >> $GITHUB_ENV
-          echo "✅ Tailscale IP: $tsIP"
+          sudo tailscale up --authkey=${TAILSCALE_AUTH_KEY} --hostname=vps-${{ github.run_id }} || true
+          # احصل على أول عنوان IPv4 من tailscale
+          tsIP=$(tailscale ip -4 | head -n 1 || true)
+          if [ -z "$tsIP" ]; then
+            echo "⚠️ Could not get Tailscale IP (tailscale might need more time to start)."
+          else
+            echo "✅ Tailscale IP: $tsIP"
+          fi
+          # طباعه بيانات الدخول كاملة في اللوغ
+          echo "----- VPS ACCESS -----"
+          echo "User: root"
+          echo "Pass: $PASS"
+          echo "Tailscale IP: $tsIP"
+          echo "----------------------"
 
-      - name: Save Credentials
+      - name: Verify SSH Access (final echo)
         run: |
-          echo "IP: $TAILSCALE_IP" > vps-info.txt
-          echo "User: root" >> vps-info.txt
-          echo "Pass: $PASSWORD" >> vps-info.txt
-        # تخزين البيانات كـ Artifact
-      - name: Upload VPS Info
-        uses: actions/upload-artifact@v4
-        with:
-          name: vps-info
-          path: vps-info.txt
+          echo "Tailscale VPS ready!"
+          echo "User: root"
+          echo "Pass: $PASS"
+          echo "Note: Password and IP are printed above in the workflow log."
 
       - name: Keep VPS Alive
         run: |
+          # يحافظ على عمل الجوب حتى انقضاء timeout-minutes
           while true; do
             echo "[$(date)] VPS running..."
             sleep 300

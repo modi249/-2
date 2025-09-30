@@ -1,21 +1,33 @@
 name: VPS
 on:
   workflow_dispatch:
+
 jobs:
   secure-vps:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+
     steps:
+      - name: Generate Random Password
+        id: passwd
+        run: |
+          PASS=$(openssl rand -base64 12)
+          echo "root:$PASS" | sudo chpasswd
+          echo "PASSWORD=$PASS" >> $GITHUB_ENV
+          echo "🔑 Generated random root password"
+
       - name: Install & Configure SSH
         run: |
           sudo apt update -y
-          sudo apt install -y openssh-server
+          sudo apt install -y openssh-server ufw
           sudo systemctl enable ssh
           sudo systemctl start ssh
-          echo "root:admin@123" | sudo chpasswd
           echo "PermitRootLogin yes" | sudo tee -a /etc/ssh/sshd_config
           sudo service ssh restart
-          echo "✅ SSH user: root | pass: admin@123"
+          # Firewall
+          sudo ufw allow ssh
+          sudo ufw --force enable
+          echo "✅ SSH configured & firewall enabled"
 
       - name: Install Tailscale
         run: |
@@ -25,12 +37,17 @@ jobs:
           echo "TAILSCALE_IP=$tsIP" >> $GITHUB_ENV
           echo "✅ Tailscale IP: $tsIP"
 
-      - name: Verify SSH Access
+      - name: Save Credentials
         run: |
-          echo "Tailscale VPS ready!"
-          echo "IP: $env:TAILSCALE_IP"
-          echo "User: root"
-          echo "Pass: admin@123"
+          echo "IP: $TAILSCALE_IP" > vps-info.txt
+          echo "User: root" >> vps-info.txt
+          echo "Pass: $PASSWORD" >> vps-info.txt
+        # تخزين البيانات كـ Artifact
+      - name: Upload VPS Info
+        uses: actions/upload-artifact@v4
+        with:
+          name: vps-info
+          path: vps-info.txt
 
       - name: Keep VPS Alive
         run: |
